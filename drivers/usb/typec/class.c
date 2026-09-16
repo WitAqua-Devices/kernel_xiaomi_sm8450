@@ -15,6 +15,7 @@
 #include <linux/android_kabi.h>
 
 #include "bus.h"
+#include "pd.h"
 
 struct typec_plug {
 	struct device			dev;
@@ -35,6 +36,7 @@ struct typec_cable {
 
 struct typec_partner {
 	struct device			dev;
+	struct usb_power_delivery	*pd;
 	unsigned int			usb_pd:1;
 	struct usb_pd_identity		*identity;
 	enum typec_accessory		accessory;
@@ -48,6 +50,7 @@ struct typec_partner {
 struct typec_port {
 	unsigned int			id;
 	struct device			dev;
+	struct usb_power_delivery	*pd;
 	struct ida			mode_ids;
 
 	int				prefer_role;
@@ -2054,6 +2057,78 @@ EXPORT_SYMBOL_GPL(typec_port_register_altmodes);
  *
  * Returns handle to the port on success or ERR_PTR on failure.
  */
+/**
+ * typec_partner_set_usb_power_delivery - Declare USB Power Delivery Contract.
+ * @partner: The partner device.
+ * @pd: The USB PD instance.
+ *
+ * This routine can be used to declare USB Power Delivery Contract with @partner
+ * by linking @partner to @pd which contains the objects that were used during the
+ * negotiation of the contract.
+ *
+ * If @pd is NULL, the link is removed and the contract with @partner has ended.
+ */
+int typec_partner_set_usb_power_delivery(struct typec_partner *partner,
+					 struct usb_power_delivery *pd)
+{
+	int ret;
+
+	if (IS_ERR_OR_NULL(partner) || partner->pd == pd)
+		return 0;
+
+	if (pd) {
+		ret = usb_power_delivery_link_device(pd, &partner->dev);
+		if (ret)
+			return ret;
+	} else {
+		usb_power_delivery_unlink_device(partner->pd, &partner->dev);
+	}
+
+	partner->pd = pd;
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(typec_partner_set_usb_power_delivery);
+
+struct usb_power_delivery *
+typec_partner_usb_power_delivery_register(struct typec_partner *partner,
+					  struct usb_power_delivery_desc *desc)
+{
+	return usb_power_delivery_register(&partner->dev, desc);
+}
+EXPORT_SYMBOL_GPL(typec_partner_usb_power_delivery_register);
+
+/**
+ * typec_port_set_usb_power_delivery - Assign USB PD for port.
+ * @port: USB Type-C port.
+ * @pd: USB PD instance.
+ *
+ * This routine can be used to set the USB Power Delivery Capabilities for @port
+ * that it will advertise to the partner.
+ *
+ * If @pd is NULL, the assignment is removed.
+ */
+int typec_port_set_usb_power_delivery(struct typec_port *port, struct usb_power_delivery *pd)
+{
+	int ret;
+
+	if (IS_ERR_OR_NULL(port) || port->pd == pd)
+		return 0;
+
+	if (pd) {
+		ret = usb_power_delivery_link_device(pd, &port->dev);
+		if (ret)
+			return ret;
+	} else {
+		usb_power_delivery_unlink_device(port->pd, &port->dev);
+	}
+
+	port->pd = pd;
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(typec_port_set_usb_power_delivery);
+
 struct typec_port *typec_register_port(struct device *parent,
 				       const struct typec_capability *cap)
 {
@@ -2181,7 +2256,14 @@ static int __init typec_init(void)
 		goto err_unregister_mux_class;
 	}
 
+	ret = usb_power_delivery_init();
+	if (ret)
+		goto err_destroy_class;
+
 	return 0;
+
+err_destroy_class:
+	class_destroy(typec_class);
 
 err_unregister_mux_class:
 	class_unregister(&typec_mux_class);
@@ -2195,6 +2277,7 @@ subsys_initcall(typec_init);
 
 static void __exit typec_exit(void)
 {
+	usb_power_delivery_exit();
 	class_destroy(typec_class);
 	ida_destroy(&typec_index_ida);
 	bus_unregister(&typec_bus);
