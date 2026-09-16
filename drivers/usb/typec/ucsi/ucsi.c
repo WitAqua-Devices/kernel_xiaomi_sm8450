@@ -568,6 +568,7 @@ static void ucsi_pwr_opmode_change(struct ucsi_connector *con)
 		typec_set_pwr_opmode(con->port, TYPEC_PWR_MODE_PD);
 		ucsi_get_src_pdos(con, 1);
 		ucsi_register_partner_pdos(con);
+		sysfs_notify(&typec_port_to_dev(con->port)->kobj, NULL, "rdo");
 		break;
 	case UCSI_CONSTAT_PWR_OPMODE_TYPEC1_5:
 		con->rdo = 0;
@@ -1167,6 +1168,28 @@ static struct fwnode_handle *ucsi_find_fwnode(struct ucsi_connector *con)
 	return NULL;
 }
 
+/*
+ * The request object is the one figure the usb_power_delivery class cannot
+ * carry - it has no attribute for it at any version, and GET_CONNECTOR_STATUS
+ * is the only place UCSI reports it. The driver already keeps it in con->rdo,
+ * so publish it on the port next to the capabilities it was chosen from. The
+ * format matches qualcomm's own /sys/class/usbpd/usbpdN/rdo so that readers
+ * need to know only one shape.
+ */
+static ssize_t ucsi_rdo_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
+{
+	struct ucsi_connector *con = container_of(attr, struct ucsi_connector,
+						  rdo_attr);
+	u32 rdo;
+
+	mutex_lock(&con->lock);
+	rdo = con->rdo;
+	mutex_unlock(&con->lock);
+
+	return sysfs_emit(buf, "0x%08x\n", rdo);
+}
+
 static int ucsi_register_port(struct ucsi *ucsi, int index)
 {
 	struct ucsi_connector *con = &ucsi->connector[index];
@@ -1242,6 +1265,14 @@ static int ucsi_register_port(struct ucsi *ucsi, int index)
 		ret = PTR_ERR(con->port);
 		goto out;
 	}
+
+	sysfs_attr_init(&con->rdo_attr.attr);
+	con->rdo_attr.attr.name = "rdo";
+	con->rdo_attr.attr.mode = 0444;
+	con->rdo_attr.show = ucsi_rdo_show;
+	ret = device_create_file(typec_port_to_dev(con->port), &con->rdo_attr);
+	if (ret)
+		goto out;
 
 	con->pd = usb_power_delivery_register(ucsi->dev, &desc);
 

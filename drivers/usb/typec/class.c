@@ -2129,6 +2129,20 @@ int typec_port_set_usb_power_delivery(struct typec_port *port, struct usb_power_
 }
 EXPORT_SYMBOL_GPL(typec_port_set_usb_power_delivery);
 
+/**
+ * typec_port_to_dev - Get the struct device of a port
+ * @port: The port
+ *
+ * UCSI needs this to hang an attribute of its own off the port. struct
+ * typec_port is opaque outside this file, and there is no other way to reach
+ * the device from a driver holding only the handle.
+ */
+struct device *typec_port_to_dev(struct typec_port *port)
+{
+	return &port->dev;
+}
+EXPORT_SYMBOL_GPL(typec_port_to_dev);
+
 struct typec_port *typec_register_port(struct device *parent,
 				       const struct typec_capability *cap)
 {

@@ -366,6 +366,8 @@ struct ucsi_connector {
 	struct usb_power_delivery_capabilities *partner_source_caps;
 	struct usb_power_delivery_capabilities *partner_sink_caps;
 
+	struct device_attribute rdo_attr;
+
 	struct usb_role_switch *usb_role_sw;
 };
 
