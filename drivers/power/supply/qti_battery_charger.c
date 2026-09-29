@@ -1308,6 +1308,57 @@ static int battery_psy_set_charge_current(struct battery_chg_dev *bcdev,
 	return rc;
 }
 
+/*
+ * The pack serial only comes from the ADSP as a charger debug message. It
+ * cannot change while running and every read is a glink round trip, so hold
+ * on to the first non-empty answer.
+ */
+static int battery_psy_get_serial(struct battery_chg_dev *bcdev,
+		union power_supply_propval *pval)
+{
+	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_XM];
+	struct chg_debug_msg req_msg = { { 0 } };
+	int rc;
+
+	if (!bcdev->batt_sn[0]) {
+		req_msg.property_id = XM_PROP_CHG_DEBUG;
+		req_msg.type = CHG_BATT_SN_CODE;
+		req_msg.hdr.owner = MSG_OWNER_BC;
+		req_msg.hdr.type = MSG_TYPE_REQ_RESP;
+		req_msg.hdr.opcode = pst->opcode_get;
+
+		rc = battery_chg_write(bcdev, &req_msg, sizeof(req_msg));
+		if (rc < 0)
+			return rc;
+
+		strscpy(bcdev->batt_sn, bcdev->batt_sn_data,
+			sizeof(bcdev->batt_sn));
+		if (!bcdev->batt_sn[0])
+			return -ENODATA;
+	}
+
+	pval->strval = bcdev->batt_sn;
+	return 0;
+}
+
+/* SOH is a Xiaomi gauge value; 0 means the gauge has not reported one yet. */
+static int battery_psy_get_soh(struct battery_chg_dev *bcdev,
+		union power_supply_propval *pval)
+{
+	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_XM];
+	int rc;
+
+	rc = read_property_id(bcdev, pst, XM_PROP_FG1_SOH);
+	if (rc < 0)
+		return rc;
+
+	if (!pst->prop[XM_PROP_FG1_SOH] || pst->prop[XM_PROP_FG1_SOH] > 100)
+		return -ENODATA;
+
+	pval->intval = pst->prop[XM_PROP_FG1_SOH];
+	return 0;
+}
+
 static int battery_psy_get_prop(struct power_supply *psy,
 		enum power_supply_property prop,
 		union power_supply_propval *pval)
@@ -1317,6 +1368,12 @@ static int battery_psy_get_prop(struct power_supply *psy,
 	int prop_id, rc;
 
 	pval->intval = -ENODATA;
+
+	/* Neither has a battery property id on the ADSP side */
+	if (prop == POWER_SUPPLY_PROP_SERIAL_NUMBER)
+		return battery_psy_get_serial(bcdev, pval);
+	if (prop == POWER_SUPPLY_PROP_STATE_OF_HEALTH)
+		return battery_psy_get_soh(bcdev, pval);
 
 	/*
 	 * The prop id of TIME_TO_FULL_NOW and TIME_TO_FULL_AVG is same.
@@ -1464,6 +1521,8 @@ static enum power_supply_property battery_props[] = {
 	POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG,
 	POWER_SUPPLY_PROP_POWER_NOW,
 	POWER_SUPPLY_PROP_POWER_AVG,
+	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
+	POWER_SUPPLY_PROP_SERIAL_NUMBER,
 };
 
 static const struct power_supply_desc batt_psy_desc = {

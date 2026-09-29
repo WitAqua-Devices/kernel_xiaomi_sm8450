@@ -625,6 +625,8 @@ struct battery_chg_dev {
 	u32				*ss_auth_data;
 	char				wls_debug_data[CHG_DEBUG_DATA_LEN];
 	char				batt_sn_data[CHG_DEBUG_DATA_LEN];
+	/* First battery serial the ADSP returned, kept for power_supply */
+	char				batt_sn[CHG_DEBUG_DATA_LEN];
 	/*shutdown delay is supported*/
 	bool				shutdown_delay_en;
 	bool				support_2s_charging;
